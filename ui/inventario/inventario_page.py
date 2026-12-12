@@ -1,20 +1,21 @@
 """Página de Inventario: consulta de stock, movimientos y ajustes manuales.
 
 Las consultas (SELECT) corren fuera del hilo principal, con buscador (debounce
-de 300 ms) y paginación ("Cargar más"). El ajuste manual es una escritura y se
-mantiene en el hilo principal a propósito.
+de 300 ms) y paginación ("Cargar más"). El ajuste manual (AjusteManualPanel) es una
+escritura y se mantiene en el hilo principal a propósito.
 """
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QComboBox,
-    QTableWidget, QTableWidgetItem, QHeaderView, QTabWidget, QDoubleSpinBox,
-    QLineEdit, QMessageBox
+    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
+    QTableWidget, QTableWidgetItem, QHeaderView, QTabWidget, QLineEdit
 )
 
-from services.inventario_service import InventarioService, InventarioError
+from services.configuracion_service import ConfiguracionService
+from services.inventario_service import InventarioService
 from services.producto_service import ProductoService
+from ui.inventario.ajuste_manual_panel import AjusteManualPanel
 from utils.tablas import carga_rapida
 from utils.validators import formatear_moneda
 
@@ -131,35 +132,11 @@ class InventarioPage(QWidget):
         tabs.addTab(tab_movimientos, "Movimientos")
 
         # --- Tab: ajuste manual ---
-        tab_ajuste = QWidget()
-        layout_ajuste = QVBoxLayout(tab_ajuste)
-        fila_ajuste = QHBoxLayout()
-
-        # Combo editable con búsqueda: escribe parte del nombre y elige de la lista.
-        self.combo_producto_ajuste = QComboBox()
-        self.combo_producto_ajuste.setEditable(True)
-        self.combo_producto_ajuste.setInsertPolicy(QComboBox.NoInsert)
-        completer = self.combo_producto_ajuste.completer()
-        completer.setFilterMode(Qt.MatchContains)
-        completer.setCaseSensitivity(Qt.CaseInsensitive)
-        fila_ajuste.addWidget(QLabel("Producto:"))
-        fila_ajuste.addWidget(self.combo_producto_ajuste)
-
-        self.input_nuevo_stock = QDoubleSpinBox()
-        self.input_nuevo_stock.setMaximum(999999)
-        fila_ajuste.addWidget(QLabel("Nuevo stock:"))
-        fila_ajuste.addWidget(self.input_nuevo_stock)
-        layout_ajuste.addLayout(fila_ajuste)
-
-        self.input_motivo = QLineEdit()
-        self.input_motivo.setPlaceholderText("Motivo del ajuste (ej. conteo físico)")
-        layout_ajuste.addWidget(self.input_motivo)
-
-        self.btn_ajustar = QPushButton("Aplicar ajuste")
-        self.btn_ajustar.clicked.connect(self._aplicar_ajuste)
-        layout_ajuste.addWidget(self.btn_ajustar)
-        layout_ajuste.addStretch()
-        tabs.addTab(tab_ajuste, "Ajuste manual")
+        # Lista completa de productos con stock actual + formulario (agregar / descontar / actualizar).
+        tema = ConfiguracionService().obtener().get("tema", "claro")
+        self.panel_ajuste = AjusteManualPanel(self.usuario, tema)
+        self.panel_ajuste.ajuste_aplicado.connect(self.actualizar)
+        tabs.addTab(self.panel_ajuste, "Ajuste manual")
 
         layout.addWidget(tabs)
         tabs.currentChanged.connect(lambda _: self.actualizar())
@@ -247,20 +224,7 @@ class InventarioPage(QWidget):
                     self.tabla_movimientos.setItem(fila, 4, QTableWidgetItem(m.get("referencia_tipo") or "-"))
 
         if "combo" in datos:
-            seleccionado = self.combo_producto_ajuste.currentData()
-            combo = self.combo_producto_ajuste
-            # Sin repintar ni emitir señales mientras se agregan los productos.
-            combo.setUpdatesEnabled(False)
-            combo.blockSignals(True)
-            try:
-                combo.clear()
-                for p in datos["combo"]:
-                    combo.addItem(p.nombre, p.id)
-            finally:
-                combo.blockSignals(False)
-                combo.setUpdatesEnabled(True)
-            idx = combo.findData(seleccionado) if seleccionado is not None else -1
-            combo.setCurrentIndex(idx)  # -1 = sin selección
+            self.panel_ajuste.cargar_productos(datos["combo"])
 
     def _agregar_encabezado_categoria(self, categoria: str) -> None:
         """Fila de título que ocupa todo el ancho y separa los grupos."""
@@ -281,31 +245,3 @@ class InventarioPage(QWidget):
             return
         self.btn_mas.setEnabled(True)
         self.lbl_estado.setText(f"Error al cargar el inventario: {mensaje}")
-
-    # ------------------------------------------------------------------
-    # Escritura: se queda en el hilo principal
-    # ------------------------------------------------------------------
-    def _producto_elegido(self):
-        combo = self.combo_producto_ajuste
-        texto = combo.currentText().strip()
-        idx = combo.currentIndex()
-        if idx < 0 or combo.itemText(idx) != texto:
-            idx = combo.findText(texto, Qt.MatchExactly)
-        return combo.itemData(idx) if idx >= 0 else None
-
-    def _aplicar_ajuste(self) -> None:
-        producto_id = self._producto_elegido()
-        if producto_id is None:
-            QMessageBox.warning(self, "Producto", "Elige un producto de la lista.")
-            return
-        try:
-            self.inventario_service.ajustar_stock(
-                producto_id, self.input_nuevo_stock.value(), self.input_motivo.text(), self.usuario.id
-            )
-        except InventarioError as e:
-            QMessageBox.warning(self, "Error", str(e))
-            return
-
-        QMessageBox.information(self, "Ajuste aplicado", "El stock fue actualizado correctamente.")
-        self.input_motivo.clear()
-        self.actualizar()

@@ -914,6 +914,189 @@ QProgressBar#barraPago::chunk {
     background-color: {{acento}};
     border-radius: 3px;
 }
+
+/* ===== Acabado profesional (va al final: pule lo anterior) ===== */
+/* Botones: esquinas más suaves y borde sutil que se oscurece al presionar */
+QPushButton {
+    border-radius: {{r_md}}px;
+    padding: 8px {{e_md}}px;
+    min-height: 22px;
+}
+
+QPushButton:focus {
+    border: 1px solid {{primario_hover}};
+}
+
+QPushButton.secondary:focus {
+    border: 1px solid {{primario}};
+}
+
+/* Campos: más aire y anillo de foco con el color principal */
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QDateEdit, QTextEdit {
+    border-radius: {{r_md}}px;
+    padding: 8px 12px;
+    min-height: 22px;
+}
+
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QDateEdit:focus, QTextEdit:focus {
+    border: 2px solid {{primario}};
+    padding: 7px 11px;
+}
+
+QComboBox QAbstractItemView {
+    border-radius: {{r_md}}px;
+    padding: 4px;
+}
+
+/* Tarjetas */
+QFrame#erpCard, QFrame#kpiCard, QFrame#homeCard {
+    border-radius: 14px;
+}
+
+QLabel#cardHeading {
+    font-size: 16px;
+    font-weight: 700;
+}
+
+/* Tablas: encabezado más discreto, filas con respiro y selección clara */
+QTableWidget, QTableView {
+    border-radius: {{r_md}}px;
+}
+
+QTableWidget::item, QTableView::item {
+    padding: 8px 12px;
+    border-bottom: 1px solid {{borde}};
+}
+
+QTableWidget::item:selected, QTableView::item:selected,
+QTableWidget::item:selected:!active, QTableView::item:selected:!active {
+    background-color: {{primario_suave}};
+    color: {{primario_texto}};
+    border-bottom: 1px solid {{primario}};
+}
+
+QHeaderView::section {
+    padding: 11px 12px;
+    font-size: 11px;
+    font-weight: 700;
+    color: {{texto_tenue}};
+}
+
+/* Pestañas */
+QTabWidget::pane {
+    border-radius: {{r_lg}}px;
+    top: -1px;
+}
+
+QTabBar::tab {
+    padding: 11px 20px;
+    margin-right: 4px;
+    border-top-left-radius: {{r_md}}px;
+    border-top-right-radius: {{r_md}}px;
+    font-weight: 500;
+}
+
+QTabBar::tab:selected {
+    border-bottom: 3px solid {{primario}};
+}
+
+/* Barras de desplazamiento finas y redondeadas */
+QScrollBar:vertical {
+    background: transparent;
+    width: 12px;
+    margin: 2px;
+    border: none;
+}
+
+QScrollBar:horizontal {
+    background: transparent;
+    height: 12px;
+    margin: 2px;
+    border: none;
+}
+
+QScrollBar::handle:vertical {
+    border-radius: 4px;
+    min-height: 36px;
+    margin: 0px 2px;
+}
+
+QScrollBar::handle:horizontal {
+    border-radius: 4px;
+    min-width: 36px;
+    margin: 2px 0px;
+}
+
+QScrollBar::add-line, QScrollBar::sub-line {
+    width: 0px;
+    height: 0px;
+    background: none;
+    border: none;
+}
+
+QScrollBar::add-page, QScrollBar::sub-page {
+    background: transparent;
+}
+
+/* Divisor arrastrable discreto */
+QSplitter::handle {
+    background-color: transparent;
+}
+
+QSplitter::handle:hover {
+    background-color: {{borde_fuerte}};
+}
+
+/* Botones de filtro (chips / modos): más claros y cómodos */
+QPushButton#chipCategoria {
+    border-radius: 16px;
+    padding: 6px 16px;
+    font-size: 13px;
+}
+
+QPushButton#chipCategoria:checked {
+    background-color: {{primario}};
+    border: 1px solid {{primario_hover}};
+}
+
+/* Ajuste manual de inventario */
+QLabel#ajusteProducto {
+    color: {{texto}};
+    font-size: 17px;
+    font-weight: 700;
+}
+
+QLabel#ajusteStockActual {
+    color: {{texto_suave}};
+    font-size: 14px;
+}
+
+QLabel#ajusteEtiqueta {
+    color: {{texto_suave}};
+    font-size: 13px;
+    font-weight: 600;
+    margin-top: 6px;
+}
+
+QLabel#ajusteNuevoStock {
+    color: {{primario_texto}};
+    background-color: {{primario_suave}};
+    border-radius: {{r_md}}px;
+    padding: 12px 14px;
+    font-size: 20px;
+    font-weight: 700;
+}
+
+QLabel#ajusteNuevoStock[negativo="true"] {
+    color: {{peligro_texto}};
+    background-color: {{peligro_suave}};
+}
+
+/* Mensajes y ayudas */
+QToolTip {
+    padding: 6px 10px;
+    border-radius: {{r_md}}px;
+}
 """
 
 
