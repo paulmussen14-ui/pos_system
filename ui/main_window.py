@@ -25,6 +25,8 @@ from ui.cupones.cupones_page import CuponesPage
 from ui.configuracion.configuracion_page import ConfiguracionPage
 from ui.reservas.agenda_page import AgendaPage
 from ui.servicios.servicios_page import ServiciosPage
+from ui.crm.seguimientos_page import SeguimientosPage
+from ui.crm.oportunidades_page import OportunidadesPage
 from services.configuracion_service import ConfiguracionService, MODELO_SERVICIOS, MODELO_VENTAS
 from ui.tema_iconos import componer_tema
 from ui.iconos import icono_menu, icono
@@ -70,8 +72,8 @@ PIE_SIDEBAR = f"POS Local · v{APP_VERSION}"
 MENU_INICIO = ("Inicio", "inicio")
 MENU_AGENDA = ("Agenda", "calendario")   # solo en el modelo de servicios con reserva
 MENU_GRUPOS = [
-    ("OPERACIÓN", [("Ventas", "carrito"), ("Proformas", "ticket"), ("Caja", "caja_registradora"),
-                  ("Clientes", "clientes")]),
+    ("OPERACIÓN", [("Ventas", "carrito"), ("Proformas", "ticket"), ("Caja", "caja_registradora")]),
+    ("CRM", [("Clientes", "clientes"), ("Seguimientos", "tarea"), ("Oportunidades", "embudo")]),
     ("SERVICIOS", [("Servicios", "servicio")]),
     ("INVENTARIO", [("Productos", "producto"), ("Compras", "compras"), ("Inventario", "inventario")]),
     ("ADMINISTRACIÓN", [("RRHH", "usuario"), ("Cupones", "etiqueta"), ("Reportes", "reportes"),
@@ -79,7 +81,7 @@ MENU_GRUPOS = [
 ]
 
 # Qué se ve en el menú según el modelo de negocio (Configuración → Modelo de negocio).
-# Lo que no está en ninguna lista se ve siempre (Inicio, Caja, Clientes, RRHH, Reportes, Configuración).
+# Lo que no está en ninguna lista se ve siempre (Inicio, Caja, CRM, RRHH, Reportes, Configuración).
 # Productos, Compras e Inventario se quedan: los servicios pueden usar productos (descuentan stock).
 PAGINAS_SOLO_VENTAS = {"Ventas", "Proformas", "Cupones"}
 PAGINAS_SOLO_SERVICIOS = {"Servicios", "Agenda"}
@@ -154,6 +156,8 @@ class MainWindow(QMainWindow):
             "Configuración": lambda: ConfiguracionPage(self.usuario),
             "Servicios": lambda: ServiciosPage(self.usuario),
             "Agenda": lambda: AgendaPage(self.usuario),
+            "Seguimientos": lambda: SeguimientosPage(self.usuario),
+            "Oportunidades": lambda: OportunidadesPage(self.usuario),
         }
 
         layout_sidebar.addSpacing(ESPACIO_SM)
@@ -177,6 +181,8 @@ class MainWindow(QMainWindow):
         self.paginas["Inicio"].navegar = self.ir_a
         # Proformas ↔ Ventas: convertir carga la proforma en el carrito de Ventas.
         self.paginas["Proformas"].convertir = self._convertir_proforma
+        # Oportunidad ganada con proforma pendiente: se carga en Ventas para cobrarla.
+        self.paginas["Oportunidades"].convertir = self._convertir_proforma
         self.paginas["Ventas"].proforma_guardada = lambda _id: self.paginas["Proformas"].actualizar()
 
         layout_sidebar.addStretch()

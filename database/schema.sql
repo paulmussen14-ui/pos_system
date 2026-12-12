@@ -122,7 +122,9 @@ CREATE TABLE IF NOT EXISTS clientes (
     telefono TEXT,
     direccion TEXT,
     creado_en TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
-    email TEXT
+    email TEXT,
+    fecha_nacimiento TEXT,
+    notas TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_clientes_nombre ON clientes(nombre);
 -- ------------------------------------------------------------
@@ -621,3 +623,65 @@ CREATE TABLE IF NOT EXISTS reserva_pagos (
     fecha TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
 CREATE INDEX IF NOT EXISTS idx_reserva_pagos_reserva ON reserva_pagos(reserva_id);
+
+-- ============================================================
+-- CRM: relación con los clientes
+-- ============================================================
+-- Interacciones: cada contacto con el cliente (llamada, WhatsApp, visita, correo, nota).
+CREATE TABLE IF NOT EXISTS crm_interacciones (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    cliente_id INTEGER NOT NULL REFERENCES clientes(id) ON DELETE CASCADE,
+    tipo TEXT NOT NULL DEFAULT 'nota',
+    nota TEXT NOT NULL,
+    usuario_id INTEGER,
+    fecha TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_crm_interacciones_cliente ON crm_interacciones(cliente_id, fecha);
+
+-- Seguimientos: tareas con fecha (ej. llamar el viernes). fecha_vence es YYYY-MM-DD.
+CREATE TABLE IF NOT EXISTS crm_tareas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    cliente_id INTEGER NOT NULL REFERENCES clientes(id) ON DELETE CASCADE,
+    oportunidad_id INTEGER,
+    titulo TEXT NOT NULL,
+    fecha_vence TEXT NOT NULL,
+    hecha INTEGER NOT NULL DEFAULT 0,
+    hecha_en TEXT,
+    usuario_id INTEGER,
+    creado_en TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_crm_tareas_pendientes ON crm_tareas(hecha, fecha_vence);
+CREATE INDEX IF NOT EXISTS idx_crm_tareas_cliente ON crm_tareas(cliente_id);
+
+-- Etiquetas libres (VIP, mayorista...) y su asignación a clientes.
+CREATE TABLE IF NOT EXISTS crm_etiquetas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nombre TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    color TEXT NOT NULL DEFAULT '#059669'
+);
+CREATE TABLE IF NOT EXISTS crm_cliente_etiquetas (
+    cliente_id INTEGER NOT NULL REFERENCES clientes(id) ON DELETE CASCADE,
+    etiqueta_id INTEGER NOT NULL REFERENCES crm_etiquetas(id) ON DELETE CASCADE,
+    PRIMARY KEY (cliente_id, etiqueta_id)
+);
+CREATE INDEX IF NOT EXISTS idx_crm_cliente_etiquetas_etiqueta ON crm_cliente_etiquetas(etiqueta_id);
+
+-- Oportunidades (embudo de ventas). etapa:
+-- prospecto | contactado | cotizado | ganado | perdido
+-- proforma_id enlaza la cotización; al convertirse la proforma en venta la oportunidad queda ganada.
+CREATE TABLE IF NOT EXISTS crm_oportunidades (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    cliente_id INTEGER NOT NULL REFERENCES clientes(id) ON DELETE CASCADE,
+    titulo TEXT NOT NULL,
+    monto_estimado REAL NOT NULL DEFAULT 0,
+    etapa TEXT NOT NULL DEFAULT 'prospecto',
+    proforma_id INTEGER,
+    notas TEXT,
+    motivo_perdida TEXT,
+    usuario_id INTEGER,
+    creado_en TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    etapa_desde TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    cerrado_en TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_crm_oportunidades_etapa ON crm_oportunidades(etapa);
+CREATE INDEX IF NOT EXISTS idx_crm_oportunidades_cliente ON crm_oportunidades(cliente_id);

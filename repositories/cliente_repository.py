@@ -49,16 +49,20 @@ class ClienteRepository:
     def crear(self, cliente: Cliente) -> int:
         with self.db.transaction() as cur:
             cur.execute(
-                "INSERT INTO clientes (nombre, documento, telefono, direccion, email) VALUES (?, ?, ?, ?, ?)",
-                (cliente.nombre, cliente.documento, cliente.telefono, cliente.direccion, cliente.email),
+                "INSERT INTO clientes (nombre, documento, telefono, direccion, email, fecha_nacimiento, notas) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (cliente.nombre, cliente.documento, cliente.telefono, cliente.direccion, cliente.email,
+                 cliente.fecha_nacimiento or None, cliente.notas or None),
             )
             return cur.lastrowid
 
     def actualizar(self, cliente: Cliente) -> None:
         with self.db.transaction() as cur:
             cur.execute(
-                "UPDATE clientes SET nombre = ?, documento = ?, telefono = ?, direccion = ?, email = ? WHERE id = ?",
-                (cliente.nombre, cliente.documento, cliente.telefono, cliente.direccion, cliente.email, cliente.id),
+                "UPDATE clientes SET nombre = ?, documento = ?, telefono = ?, direccion = ?, email = ?, "
+                "fecha_nacimiento = ?, notas = ? WHERE id = ?",
+                (cliente.nombre, cliente.documento, cliente.telefono, cliente.direccion, cliente.email,
+                 cliente.fecha_nacimiento or None, cliente.notas or None, cliente.id),
             )
 
     def eliminar(self, cliente_id: int) -> None:

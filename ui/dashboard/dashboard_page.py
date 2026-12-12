@@ -19,12 +19,14 @@ from PySide6.QtCore import Qt, QThreadPool, QTimer, QSize
 
 from config import DIAS_RETENCION
 from services.reporte_service import ReporteService
+from services.crm_service import CrmService
 from services.configuracion_service import ConfiguracionService, MODELO_SERVICIOS
 from ui.iconos import pixmap_icono, icono
 from ui.tokens import paleta
 from ui.widgets.line_chart import _AreaCanvas
 from utils.validators import formatear_moneda
 from utils.worker import Worker
+from utils.logger import logger
 
 _INTERVALO_REFRESCO_MS = 60_000  # 1 minuto
 _ANCHO_PANEL = 290
@@ -399,6 +401,22 @@ class DashboardPage(QWidget):
         caja.addWidget(self.boton_caja)
         columna.addWidget(self.tarjeta_caja)
 
+        # Seguimientos del CRM pendientes para hoy
+        seccion_crm = QLabel("Seguimientos de clientes")
+        seccion_crm.setObjectName("panelSeccion")
+        columna.addWidget(seccion_crm)
+        fila_crm = QHBoxLayout()
+        self.label_seguimientos = QLabel("Sin pendientes para hoy")
+        self.label_seguimientos.setObjectName("cajaDetalle")
+        self.label_seguimientos.setWordWrap(True)
+        fila_crm.addWidget(self.label_seguimientos, 1)
+        boton_crm = QPushButton("Ver")
+        boton_crm.setObjectName("btnAcceso")
+        boton_crm.setCursor(Qt.PointingHandCursor)
+        boton_crm.clicked.connect(lambda: self._ir("Seguimientos"))
+        fila_crm.addWidget(boton_crm)
+        columna.addLayout(fila_crm)
+
         # Accesos rápidos
         seccion = QLabel("Accesos rápidos")
         seccion.setObjectName("panelSeccion")
@@ -459,12 +477,29 @@ class DashboardPage(QWidget):
     def actualizar(self) -> None:
         """Dispara la carga del resumen en un hilo aparte para que abrir o
         refrescar el dashboard nunca congele la ventana."""
+        self._actualizar_seguimientos()
         self._req_id += 1
         req_id = self._req_id
         worker = Worker(self.reporte_service.resumen_dashboard, self.usuario.id)
         worker.signals.finished.connect(lambda resumen: self._on_resumen_listo(req_id, resumen))
         worker.signals.error.connect(lambda msg: self._on_error(req_id, msg))
         QThreadPool.globalInstance().start(worker)
+
+    def _actualizar_seguimientos(self) -> None:
+        """Cuenta los seguimientos del CRM de hoy y vencidos (consulta muy liviana)."""
+        try:
+            resumen = CrmService().resumen_tareas()
+        except Exception:
+            logger.exception("No se pudo leer el resumen de seguimientos")
+            return
+        hoy, vencidas = resumen["hoy"], resumen["vencidas"]
+        if not hoy and not vencidas:
+            self.label_seguimientos.setText("Sin pendientes para hoy")
+        else:
+            partes = [f"{hoy} para hoy"] if hoy else []
+            if vencidas:
+                partes.append(f"{vencidas} vencido(s)")
+            self.label_seguimientos.setText(" · ".join(partes))
 
     def _on_error(self, req_id: int, mensaje: str) -> None:
         if req_id != self._req_id:

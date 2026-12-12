@@ -1,39 +1,34 @@
-"""Página de Clientes: alta, edición y consulta de historial de compras.
+"""Página de Clientes (CRM): lista con métricas, segmentos y etiquetas; ficha 360
+de cada cliente; envío de cupones al grupo filtrado.
 
 La lista se carga en un hilo aparte (Worker) para no congelar la ventana.
 Los cambios no ocultan datos: se conservan las filas anteriores mientras
 carga o si hay un error, y una etiqueta indica cuántos clientes se muestran.
 
-Paginación: igual que en Productos, cada consulta trae como máximo
-TAMANO_PAGINA clientes. Al abrir la página o buscar se carga el primer
-lote; si hay más resultados aparece "Cargar más" para traer el siguiente
-lote sin recargar los que ya están en pantalla.
+Paginación: cada consulta trae como máximo TAMANO_PAGINA clientes. Al abrir
+la página, buscar o cambiar de segmento se carga el primer lote; si hay más
+resultados aparece "Cargar más" para traer el siguiente lote.
 """
 
-from datetime import datetime
-
+from PySide6.QtCore import QTimer, QThreadPool, QDate, Qt
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
-    QTableWidget, QTableWidgetItem, QHeaderView, QDialog, QFormLayout,
-    QMessageBox
+    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QTableWidget,
+    QTableWidgetItem, QHeaderView, QDialog, QFormLayout, QMessageBox, QComboBox, QCheckBox,
+    QDateEdit, QPlainTextEdit,
 )
-from PySide6.QtCore import QTimer, QThreadPool
 
 from services.cliente_service import ClienteService, ClienteError
-from services.venta_service import VentaService
 from services.configuracion_service import ConfiguracionService
-from printing.ticket_template import ancho_caracteres_por_papel
-from ui.widgets.ticket_preview_dialog import TicketPreviewDialog
+from services.crm_service import CrmService, SEGMENTOS
+from ui.crm.comunes import hace_dias, ver_ticket_venta, ESTILO_BOTON_COMPACTO, ALTO_FILA_BOTONES
+from ui.widgets.page_header import PageHeader
 from utils.validators import formatear_moneda
 from utils.worker import Worker
 from utils.logger import logger
 
 TAMANO_PAGINA = 200
 
-# El estilo de las tablas sale del tema (ui/estilos_erp.py): es igual en todas las
-# pantallas y en los dos temas. La constante queda vacía para que los
-# setStyleSheet(ESTILO_TABLA) existentes no pisen el tema con colores fijos.
-# (Recuerda: main.py usa app.setStyle("Fusion"), necesario para pintar los encabezados.)
+# El estilo de las tablas sale del tema (ui/estilos_erp.py).
 ESTILO_TABLA = ""
 
 
@@ -43,8 +38,9 @@ class ClienteFormDialog(QDialog):
         super().__init__(parent)
         self.cliente_service = ClienteService()
         self.cliente = cliente
+        self.cliente_id = cliente.id if cliente else None
         self.setWindowTitle("Editar cliente" if cliente else "Nuevo cliente")
-        self.resize(380, 300)
+        self.resize(420, 420)
 
         layout = QVBoxLayout(self)
         form = QFormLayout()
@@ -53,15 +49,31 @@ class ClienteFormDialog(QDialog):
         self.input_telefono = QLineEdit()
         self.input_direccion = QLineEdit()
         self.input_email = QLineEdit()
-        self.input_email.setPlaceholderText("Para enviarle boletas (opcional)")
+        self.input_email.setPlaceholderText("Para enviarle boletas y cupones (opcional)")
         self.input_documento = QLineEdit()
         self.input_documento.setPlaceholderText("DNI o RUC (opcional)")
+
+        fila_cumple = QHBoxLayout()
+        self.check_cumple = QCheckBox("Registrar")
+        self.input_cumple = QDateEdit(QDate(1990, 1, 1))
+        self.input_cumple.setCalendarPopup(True)
+        self.input_cumple.setDisplayFormat("dd/MM/yyyy")
+        self.input_cumple.setEnabled(False)
+        self.check_cumple.toggled.connect(self.input_cumple.setEnabled)
+        fila_cumple.addWidget(self.check_cumple)
+        fila_cumple.addWidget(self.input_cumple, 1)
+
+        self.input_notas = QPlainTextEdit()
+        self.input_notas.setPlaceholderText("Preferencias, talla, horario para llamar... (opcional)")
+        self.input_notas.setFixedHeight(80)
 
         form.addRow("Nombre:", self.input_nombre)
         form.addRow("Documento (DNI/RUC):", self.input_documento)
         form.addRow("Teléfono:", self.input_telefono)
         form.addRow("Correo:", self.input_email)
         form.addRow("Dirección:", self.input_direccion)
+        form.addRow("Cumpleaños:", fila_cumple)
+        form.addRow("Notas:", self.input_notas)
         layout.addLayout(form)
 
         if cliente:
@@ -70,6 +82,11 @@ class ClienteFormDialog(QDialog):
             self.input_direccion.setText(cliente.direccion or "")
             self.input_documento.setText(cliente.documento or "")
             self.input_email.setText(cliente.email or "")
+            self.input_notas.setPlainText(getattr(cliente, "notas", None) or "")
+            nacimiento = QDate.fromString(getattr(cliente, "fecha_nacimiento", None) or "", "yyyy-MM-dd")
+            if nacimiento.isValid():
+                self.check_cumple.setChecked(True)
+                self.input_cumple.setDate(nacimiento)
 
         botones = QHBoxLayout()
         btn_cancelar = QPushButton("Cancelar")
@@ -82,18 +99,22 @@ class ClienteFormDialog(QDialog):
         layout.addLayout(botones)
 
     def _guardar(self) -> None:
+        nacimiento = self.input_cumple.date().toString("yyyy-MM-dd") if self.check_cumple.isChecked() else ""
+        notas = self.input_notas.toPlainText()
         try:
             if self.cliente:
                 self.cliente_service.actualizar(
                     self.cliente.id, self.input_nombre.text(),
                     self.input_telefono.text(), self.input_direccion.text(),
                     self.input_documento.text(), email=self.input_email.text(),
+                    fecha_nacimiento=nacimiento, notas=notas,
                 )
             else:
-                self.cliente_service.crear(
+                self.cliente_id = self.cliente_service.crear(
                     self.input_nombre.text(),
                     self.input_telefono.text(), self.input_direccion.text(),
                     self.input_documento.text(), email=self.input_email.text(),
+                    fecha_nacimiento=nacimiento, notas=notas,
                 )
         except ClienteError as e:
             QMessageBox.warning(self, "Error", str(e))
@@ -103,21 +124,21 @@ class ClienteFormDialog(QDialog):
 
 class ClientesPage(QWidget):
 
-    ANCHO_COLUMNA_ACCIONES = 260
+    ANCHO_COLUMNA_ACCIONES = 190
+    COLUMNAS = ["Nombre", "Teléfono", "Etiquetas", "Compras", "Total comprado", "Última compra",
+                "Seguimientos", "Acciones"]
 
     def __init__(self, usuario, parent=None):
         super().__init__(parent)
         self.usuario = usuario
         self.cliente_service = ClienteService()
-        self.venta_service = VentaService()
+        self.crm_service = CrmService()
         self.config_service = ConfiguracionService()
+        self.moneda = "S/"
 
         # Cada consulta lleva un número. Solo se aplica la respuesta de la
         # consulta con el número más alto (la más reciente).
         self._numero_consulta = 0
-
-        # Clientes ya cargados en la tabla (se acumulan al usar "Cargar
-        # más"; se reinician al abrir la página o al cambiar la búsqueda).
         self._items: list = []
         self._hay_mas = False
 
@@ -125,7 +146,7 @@ class ClientesPage(QWidget):
         self._timer_busqueda = QTimer(self)
         self._timer_busqueda.setSingleShot(True)
         self._timer_busqueda.setInterval(300)
-        self._timer_busqueda.timeout.connect(self.actualizar)
+        self._timer_busqueda.timeout.connect(self._recargar_lista)
 
         self._construir_ui()
         self.actualizar()
@@ -133,70 +154,110 @@ class ClientesPage(QWidget):
     def _construir_ui(self) -> None:
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 24, 24, 24)
-        layout.setSpacing(16)
+        layout.setSpacing(14)
 
-        cabecera = QHBoxLayout()
-        titulo = QLabel("Clientes")
-        titulo.setStyleSheet("font-size: 24px; font-weight: 700;")
-        cabecera.addWidget(titulo)
-        cabecera.addStretch()
-
-        self.input_busqueda = QLineEdit()
-        self.input_busqueda.setPlaceholderText("Buscar por nombre, teléfono o documento...")
-        self.input_busqueda.setFixedWidth(340)
-        self.input_busqueda.textChanged.connect(self._on_texto_busqueda)
-        cabecera.addWidget(self.input_busqueda)
-
+        self.header = PageHeader("Clientes", "Conoce a tus clientes, segméntalos y haz seguimiento")
+        btn_etiquetas = QPushButton("Etiquetas")
+        btn_etiquetas.setProperty("class", "secondary")
+        btn_etiquetas.clicked.connect(self._gestionar_etiquetas)
+        self.header.agregar_accion(btn_etiquetas)
+        btn_cupon = QPushButton("Enviar cupón al grupo")
+        btn_cupon.setProperty("class", "secondary")
+        btn_cupon.setToolTip("Envía un cupón por correo a los clientes que se ven con el filtro actual")
+        btn_cupon.clicked.connect(self._enviar_cupon_grupo)
+        self.header.agregar_accion(btn_cupon)
         btn_nuevo = QPushButton("+ Nuevo cliente")
         btn_nuevo.clicked.connect(self._nuevo_cliente)
-        cabecera.addWidget(btn_nuevo)
-        layout.addLayout(cabecera)
+        self.header.agregar_accion(btn_nuevo)
+        layout.addWidget(self.header)
 
-        self.tabla = QTableWidget(0, 4)
-        self.tabla.setHorizontalHeaderLabels(["Nombre", "Teléfono", "Dirección", "Acciones"])
+        filtros = QHBoxLayout()
+        self.input_busqueda = QLineEdit()
+        self.input_busqueda.setPlaceholderText("Buscar por nombre, teléfono, documento o correo...")
+        self.input_busqueda.setMinimumWidth(240)
+        self.input_busqueda.textChanged.connect(lambda: self._timer_busqueda.start())
+        filtros.addWidget(self.input_busqueda, 2)
+
+        self.combo_segmento = QComboBox()
+        for clave, nombre in SEGMENTOS:
+            self.combo_segmento.addItem(nombre, clave)
+        self.combo_segmento.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.combo_segmento.setMinimumContentsLength(18)
+        self.combo_segmento.currentIndexChanged.connect(self._recargar_lista)
+        filtros.addWidget(self.combo_segmento, 1)
+
+        self.combo_etiqueta = QComboBox()
+        self.combo_etiqueta.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.combo_etiqueta.setMinimumContentsLength(14)
+        self.combo_etiqueta.currentIndexChanged.connect(self._recargar_lista)
+        filtros.addWidget(self.combo_etiqueta, 1)
+        layout.addLayout(filtros)
+
+        self.tabla = QTableWidget(0, len(self.COLUMNAS))
+        self.tabla.setHorizontalHeaderLabels(self.COLUMNAS)
         header = self.tabla.horizontalHeader()
+        for i in range(len(self.COLUMNAS)):
+            header.setSectionResizeMode(i, QHeaderView.ResizeToContents)
         header.setSectionResizeMode(0, QHeaderView.Stretch)
-        header.setSectionResizeMode(1, QHeaderView.Stretch)
         header.setSectionResizeMode(2, QHeaderView.Stretch)
-        header.setSectionResizeMode(3, QHeaderView.Fixed)
-        self.tabla.setColumnWidth(3, self.ANCHO_COLUMNA_ACCIONES)
+        header.setSectionResizeMode(len(self.COLUMNAS) - 1, QHeaderView.Fixed)
+        self.tabla.setColumnWidth(len(self.COLUMNAS) - 1, self.ANCHO_COLUMNA_ACCIONES)
         self.tabla.verticalHeader().setVisible(False)
         self.tabla.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.tabla.setSelectionBehavior(QTableWidget.SelectRows)
         self.tabla.setAlternatingRowColors(True)
         self.tabla.setStyleSheet(ESTILO_TABLA)
+        self.tabla.cellDoubleClicked.connect(self._doble_clic)
         layout.addWidget(self.tabla)
 
         self.btn_cargar_mas = QPushButton("Cargar más")
         self.btn_cargar_mas.setProperty("class", "secondary")
-        self.btn_cargar_mas.clicked.connect(self._cargar_mas)
+        self.btn_cargar_mas.clicked.connect(lambda: self._cargar(modo="append"))
         self.btn_cargar_mas.setVisible(False)
         layout.addWidget(self.btn_cargar_mas)
 
-        # Línea de estado: cargando / cuántos clientes se muestran / error.
         self.label_estado = QLabel("")
         self.label_estado.setStyleSheet("color: #6b7280; font-size: 12px;")
         layout.addWidget(self.label_estado)
 
-    def _on_texto_busqueda(self) -> None:
-        """Reinicia el temporizador de debounce en cada tecla."""
-        self._timer_busqueda.start()
-
     # ------------------------------------------------------ Carga ----
 
+    def _llenar_combo_etiquetas(self) -> None:
+        actual = self.combo_etiqueta.currentData()
+        self.combo_etiqueta.blockSignals(True)
+        self.combo_etiqueta.clear()
+        self.combo_etiqueta.addItem("Todas las etiquetas", None)
+        try:
+            etiquetas = self.crm_service.listar_etiquetas()
+        except Exception:
+            logger.exception("No se pudieron cargar las etiquetas")
+            etiquetas = []
+        for e in etiquetas:
+            self.combo_etiqueta.addItem(f"{e['nombre']} ({e['clientes']})", e["id"])
+        indice = self.combo_etiqueta.findData(actual)
+        self.combo_etiqueta.setCurrentIndex(indice if indice >= 0 else 0)
+        self.combo_etiqueta.blockSignals(False)
+
     def actualizar(self) -> None:
-        """Carga inicial o nueva búsqueda: reinicia la paginación desde cero."""
+        """Al entrar a la pantalla: refresca etiquetas y recarga la lista."""
+        self.moneda = self.config_service.obtener().get("moneda", "S/")
+        self._llenar_combo_etiquetas()
+        self._recargar_lista()
+
+    def _recargar_lista(self) -> None:
         self._items = []
         self._hay_mas = False
         self.btn_cargar_mas.setVisible(False)
         self._cargar(modo="reset")
 
-    def _cargar_mas(self) -> None:
-        self._cargar(modo="append")
+    def _filtros(self) -> tuple:
+        return (self.input_busqueda.text(), self.combo_segmento.currentData() or "todos",
+                self.combo_etiqueta.currentData())
 
     def _cargar(self, modo: str) -> None:
         self._numero_consulta += 1
         numero = self._numero_consulta
-        texto = self.input_busqueda.text()
+        texto, segmento, etiqueta_id = self._filtros()
         offset = 0 if modo == "reset" else len(self._items)
 
         self.btn_cargar_mas.setEnabled(False)
@@ -206,37 +267,28 @@ class ClientesPage(QWidget):
         else:
             self.label_estado.setText(f"Cargando más... (mostrando {len(self._items)})")
 
-        # Se pide un cliente extra (TAMANO_PAGINA + 1) solo para saber si hay
-        # más resultados después de este lote, sin necesitar un COUNT aparte;
-        # ese cliente de más nunca se muestra en la tabla.
-        worker = Worker(self.cliente_service.listar, texto, TAMANO_PAGINA + 1, offset)
+        # Se pide un cliente extra solo para saber si hay más resultados.
+        worker = Worker(self.crm_service.listar_clientes, texto, segmento, etiqueta_id,
+                        TAMANO_PAGINA + 1, offset)
         worker.signals.finished.connect(
-            lambda clientes, n=numero, t=texto, m=modo: self._on_clientes_listos(n, t, clientes, m)
-        )
-        worker.signals.error.connect(
-            lambda mensaje, n=numero: self._on_error_carga(n, mensaje)
-        )
+            lambda clientes, n=numero, t=texto, m=modo: self._on_clientes_listos(n, t, clientes, m))
+        worker.signals.error.connect(lambda mensaje, n=numero: self._on_error_carga(n, mensaje))
         QThreadPool.globalInstance().start(worker)
 
     def _on_error_carga(self, numero: int, mensaje: str) -> None:
         if numero != self._numero_consulta:
             return
         logger.error("Error cargando clientes: %s", mensaje)
-        # No se toca la tabla: se conservan las filas que ya estaban.
         self.btn_cargar_mas.setEnabled(True)
         self.label_estado.setStyleSheet("color: #ef4444; font-size: 12px; font-weight: 600;")
         self.label_estado.setText(
-            "No se pudo cargar la lista de clientes. "
-            "Los datos mostrados pueden estar desactualizados."
-        )
+            "No se pudo cargar la lista de clientes. Los datos mostrados pueden estar desactualizados.")
 
     def _on_clientes_listos(self, numero: int, texto: str, clientes, modo: str) -> None:
         if numero != self._numero_consulta:
             return
-
         self._hay_mas = len(clientes) > TAMANO_PAGINA
         nuevos = clientes[:TAMANO_PAGINA]
-
         if modo == "reset":
             self._items = nuevos
             fila_inicial = 0
@@ -244,9 +296,6 @@ class ClientesPage(QWidget):
             fila_inicial = len(self._items)
             self._items.extend(nuevos)
 
-        # Se apaga el repintado mientras se llenan las filas. En "Cargar
-        # más" solo se llenan las filas nuevas; las que ya estaban no se
-        # vuelven a tocar.
         self.tabla.setUpdatesEnabled(False)
         try:
             self.tabla.setRowCount(len(self._items))
@@ -257,181 +306,96 @@ class ClientesPage(QWidget):
 
         self.btn_cargar_mas.setVisible(self._hay_mas)
         self.btn_cargar_mas.setEnabled(True)
-
-        if len(self._items) > 0:
+        if self._items:
             texto_estado = f"Mostrando {len(self._items)} cliente(s)"
             if self._hay_mas:
                 texto_estado += " — hay más resultados, usa \"Cargar más\""
+            texto_estado += ". Doble clic en un cliente para abrir su ficha."
             self.label_estado.setText(texto_estado)
         elif texto.strip():
             self.label_estado.setText(f"Sin resultados para '{texto}'")
         else:
-            self.label_estado.setText("No hay clientes registrados")
+            self.label_estado.setText("No hay clientes en este grupo")
 
-    def _llenar_fila(self, fila: int, c) -> None:
-        self.tabla.setItem(fila, 0, QTableWidgetItem(c.nombre))
-        self.tabla.setItem(fila, 1, QTableWidgetItem(c.telefono or "-"))
-        self.tabla.setItem(fila, 2, QTableWidgetItem(c.direccion or "-"))
+    def _llenar_fila(self, fila: int, c: dict) -> None:
+        def celda(texto, alinear_derecha=False):
+            item = QTableWidgetItem(texto)
+            if alinear_derecha:
+                item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            return item
+
+        self.tabla.setItem(fila, 0, celda(c["nombre"]))
+        self.tabla.setItem(fila, 1, celda(c.get("telefono") or "-"))
+        self.tabla.setItem(fila, 2, celda(c.get("etiquetas") or ""))
+        self.tabla.setItem(fila, 3, celda(str(c["n_compras"]), True))
+        self.tabla.setItem(fila, 4, celda(formatear_moneda(c["total_gastado"], self.moneda), True))
+        self.tabla.setItem(fila, 5, celda(hace_dias(c.get("ultima_compra")) if c["n_compras"] else "Sin compras"))
+        pendientes = c.get("tareas_pendientes") or 0
+        self.tabla.setItem(fila, 6, celda(f"{pendientes} pendiente(s)" if pendientes else "-"))
 
         widget_acciones = QWidget()
         layout_acciones = QHBoxLayout(widget_acciones)
-        layout_acciones.setContentsMargins(6, 4, 6, 4)
+        layout_acciones.setContentsMargins(2, 0, 2, 0)
         layout_acciones.setSpacing(8)
-
-        btn_historial = QPushButton("Historial")
-        btn_historial.setProperty("class", "secondary")
-        btn_historial.setMinimumHeight(32)
-        btn_historial.clicked.connect(lambda _, cli=c: self._ver_historial(cli))
-
+        btn_ficha = QPushButton("Ficha")
+        btn_ficha.setStyleSheet(ESTILO_BOTON_COMPACTO)
+        btn_ficha.clicked.connect(lambda _, cid=c["id"]: self.abrir_ficha(cid))
         btn_editar = QPushButton("Editar")
         btn_editar.setProperty("class", "secondary")
-        btn_editar.setMinimumHeight(32)
-        btn_editar.clicked.connect(lambda _, cli=c: self._editar_cliente(cli))
-
-        layout_acciones.addWidget(btn_historial)
+        btn_editar.setStyleSheet(ESTILO_BOTON_COMPACTO)
+        btn_editar.clicked.connect(lambda _, cid=c["id"]: self._editar_cliente(cid))
+        layout_acciones.addWidget(btn_ficha)
         layout_acciones.addWidget(btn_editar)
-        self.tabla.setRowHeight(fila, 46)
-        self.tabla.setCellWidget(fila, 3, widget_acciones)
+        self.tabla.setRowHeight(fila, ALTO_FILA_BOTONES)
+        self.tabla.setCellWidget(fila, len(self.COLUMNAS) - 1, widget_acciones)
 
     # ---------------------------------------------------- Acciones ----
+
+    def _doble_clic(self, fila: int, _columna: int) -> None:
+        if 0 <= fila < len(self._items):
+            self.abrir_ficha(self._items[fila]["id"])
+
+    def abrir_ficha(self, cliente_id: int, pestana: str = "") -> None:
+        from ui.crm.ficha_cliente import FichaClienteDialog
+        dialogo = FichaClienteDialog(cliente_id, self.usuario, self, pestana=pestana)
+        dialogo.exec()
+        if dialogo.hubo_cambios:
+            self.actualizar()
 
     def _nuevo_cliente(self) -> None:
         dialogo = ClienteFormDialog(parent=self)
         if dialogo.exec():
             self.actualizar()
+            if dialogo.cliente_id and QMessageBox.question(
+                    self, "Cliente creado", "¿Abrir la ficha del cliente para agregar etiquetas o un seguimiento?"
+            ) == QMessageBox.Yes:
+                self.abrir_ficha(dialogo.cliente_id)
 
-    def _editar_cliente(self, cliente) -> None:
-        dialogo = ClienteFormDialog(cliente=cliente, parent=self)
-        if dialogo.exec():
+    def _editar_cliente(self, cliente_id: int) -> None:
+        cliente = self.cliente_service.obtener_por_id(cliente_id)
+        if cliente and ClienteFormDialog(cliente=cliente, parent=self).exec():
             self.actualizar()
 
-    def _ver_historial(self, cliente) -> None:
-        ventas = self.cliente_service.historial_compras(cliente.id)
+    def _gestionar_etiquetas(self) -> None:
+        from ui.crm.etiquetas import GestionEtiquetasDialog
+        GestionEtiquetasDialog(self).exec()
+        self.actualizar()
 
-        dialogo = QDialog(self)
-        dialogo.setWindowTitle(f"Historial de {cliente.nombre}")
-        dialogo.resize(640, 380)
-        layout = QVBoxLayout(dialogo)
-
-        tabla = QTableWidget(0, 4)
-        tabla.setHorizontalHeaderLabels(["Venta #", "Fecha", "Total", ""])
-        header = tabla.horizontalHeader()
-        header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(1, QHeaderView.Stretch)
-        header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(3, QHeaderView.Fixed)
-        tabla.setColumnWidth(3, 250)
-        tabla.verticalHeader().setVisible(False)
-        tabla.setEditTriggers(QTableWidget.NoEditTriggers)
-        tabla.setSelectionBehavior(QTableWidget.SelectRows)
-        tabla.setAlternatingRowColors(True)
-        tabla.setStyleSheet(ESTILO_TABLA)
-        layout.addWidget(tabla)
-
-        if ventas:
-            tabla.setRowCount(len(ventas))
-            for fila, v in enumerate(ventas):
-                tabla.setItem(fila, 0, QTableWidgetItem(str(v["id"])))
-                tabla.setItem(fila, 1, QTableWidgetItem(str(v["fecha"])))
-                tabla.setItem(fila, 2, QTableWidgetItem(formatear_moneda(v["total"])))
-
-                widget_botones = QWidget()
-                layout_botones = QHBoxLayout(widget_botones)
-                layout_botones.setContentsMargins(4, 3, 4, 3)
-                layout_botones.setSpacing(6)
-
-                btn_ticket = QPushButton("Ver ticket")
-                btn_ticket.setProperty("class", "secondary")
-                btn_ticket.setMinimumHeight(30)
-                btn_ticket.clicked.connect(
-                    lambda _, venta_id=v["id"]: self._ver_ticket(venta_id, es_copia=False)
-                )
-
-                btn_copia = QPushButton("Imprimir copia")
-                btn_copia.setProperty("class", "secondary")
-                btn_copia.setMinimumHeight(30)
-                btn_copia.clicked.connect(
-                    lambda _, venta_id=v["id"]: self._ver_ticket(venta_id, es_copia=True)
-                )
-
-                layout_botones.addWidget(btn_ticket)
-                layout_botones.addWidget(btn_copia)
-                tabla.setCellWidget(fila, 3, widget_botones)
-                tabla.setRowHeight(fila, 42)
-
-            # Doble clic en cualquier parte de la fila también abre el ticket.
-            tabla.cellDoubleClicked.connect(
-                lambda fila, columna, t=tabla: self._ver_ticket_de_fila(t, fila)
-            )
-
-            ayuda = QLabel("Doble clic o \"Ver ticket\" para ver el ticket. \"Imprimir copia\" genera una reimpresión marcada como COPIA.")
-            ayuda.setStyleSheet("color: #6b7280; font-size: 11px;")
-            layout.addWidget(ayuda)
-        else:
-            layout.addWidget(QLabel("Este cliente aún no tiene compras registradas."))
-
-        btn_cerrar = QPushButton("Cerrar")
-        btn_cerrar.clicked.connect(dialogo.accept)
-        layout.addWidget(btn_cerrar)
-
-        dialogo.exec()
-
-    def _ver_ticket_de_fila(self, tabla: QTableWidget, fila: int) -> None:
-        item = tabla.item(fila, 0)
-        if item is None:
-            return
-        self._ver_ticket(int(item.text()))
-
-    def _ver_ticket(self, venta_id: int, es_copia: bool = False) -> None:
-        """Abre la vista previa del ticket de una venta pasada, igual que
-        se ve al registrarla en Ventas."""
+    def _enviar_cupon_grupo(self) -> None:
+        from ui.crm.envio_cupones import EnviarCuponDialog
+        texto, segmento, etiqueta_id = self._filtros()
         try:
-            venta = self.venta_service.obtener_venta_con_lineas(venta_id)
-            config_negocio = self.config_service.obtener()
-            config_impresion = self.config_service.obtener_config_impresion()
+            clientes = self.crm_service.listar_clientes(texto, segmento, etiqueta_id)
         except Exception:
-            logger.exception("No se pudo cargar el ticket de la venta %s", venta_id)
-            QMessageBox.warning(
-                self, "Ticket",
-                f"No se pudo cargar el ticket de la venta #{venta_id}."
-            )
+            logger.exception("No se pudo armar la lista de destinatarios")
+            QMessageBox.warning(self, "Cupón", "No se pudo armar la lista de destinatarios.")
             return
-
-        if not venta:
-            QMessageBox.warning(
-                self, "Ticket", f"No se encontró la venta #{venta_id}."
-            )
-            return
-
-        ancho = ancho_caracteres_por_papel(config_impresion.get("ancho_papel_mm"))
-        if config_impresion.get("activo"):
-            nombre_impresora = config_impresion.get("nombre_impresora")
-        else:
-            nombre_impresora = None
-        imprimir_dos_copias = bool(config_impresion.get("imprimir_dos_copias", True))
-
-        if es_copia:
-            # Reimpresión para reclamos y verificaciones: una sola hoja,
-            # con una marca arriba para que no se confunda con el original.
-            # Se trabaja sobre una copia de la configuración, sin cambiar
-            # lo que está guardado. ticket_template.py imprime esta marca.
-            config_negocio = dict(config_negocio)
-            config_negocio["etiqueta_reimpresion"] = (
-                "*** COPIA - REIMPRESION ***\n"
-                f"Impresa el {datetime.now().strftime('%Y-%m-%d %H:%M')}"
-            )
-            imprimir_dos_copias = False
-
-        dialogo = TicketPreviewDialog(
-            venta,
-            config_negocio,
-            nombre_impresora,
-            ancho_caracteres=ancho,
-            imprimir_dos_copias=imprimir_dos_copias,
-            parent=self,
-        )
-        if es_copia:
-            dialogo.setWindowTitle(f"Venta #{venta_id} — COPIA para reclamos")
-        else:
-            dialogo.setWindowTitle(f"Venta #{venta_id} — Ticket")
+        grupo = self.combo_segmento.currentText()
+        if etiqueta_id:
+            grupo += f" · {self.combo_etiqueta.currentText()}"
+        dialogo = EnviarCuponDialog(clientes, self.usuario, self, titulo_grupo=f"Grupo: {grupo}")
         dialogo.exec()
+
+    # Compatibilidad: otras pantallas pueden seguir abriendo un ticket desde aquí.
+    def _ver_ticket(self, venta_id: int, es_copia: bool = False) -> None:
+        ver_ticket_venta(self, venta_id, es_copia)

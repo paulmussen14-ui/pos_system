@@ -99,6 +99,11 @@ _TRAZOS = {
         '<path d="M2 12s3.6-7 10-7c2 0 3.8.7 5.3 1.7"/><path d="M22 12s-3.6 7-10 7c-2 0-3.8-.7-5.3-1.7"/>'
         '<path d="M3 3l18 18"/>'
     ),
+    "tarea": (
+        '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8l1.5 1.5L12 7"/>'
+        '<path d="M14 8.5h2"/><path d="M8 14l1.5 1.5L12 13"/><path d="M14 14.5h2"/>'
+    ),
+    "embudo": '<path d="M3 4h18l-7 8v6l-4 2v-8z"/>',
     "pdf": (
         '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 13h6"/><path d="M9 17h4"/>'
     ),
